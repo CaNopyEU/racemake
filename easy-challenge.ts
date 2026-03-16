@@ -162,6 +162,27 @@ interface CoachingOutput {
     coachingMessage: string;
 }
 
+interface SectorTrend {
+    sector: number;
+    sectorKey: string;
+    lap1Issue: Issue;
+    lap2Issue: Issue;
+    lap1Delta: number;
+    lap2Delta: number;
+    trend: string;
+}
+
+interface StintAnalysis {
+    laps: LapAnalysis[];
+    trends: SectorTrend[];
+    stintSummary: string[];
+}
+
+interface StintCoachingOutput {
+    lapOutputs: CoachingOutput[];
+    stintSummary: string;
+}
+
 interface Config {
     coachVoice: "generic" | "pitgpt";
     units: "metric" | "imperial";
@@ -489,6 +510,93 @@ function analyzeLap(
     return { findings, totalDelta };
 }
 
+/**
+ * Analyze multiple laps across a stint and detect trends.
+ * Compares how issues evolve sector-by-sector between laps.
+ */
+function analyzeStint(
+    reference: ReferenceLap,
+    laps: DriverLap[]
+): StintAnalysis {
+    const lapAnalyses = laps.map((lap) => analyzeLap(reference, lap));
+    const trends: SectorTrend[] = [];
+    const stintSummary: string[] = [];
+
+    if (laps.length === 0 || lapAnalyses.length < 2) {
+        return { laps: lapAnalyses, trends, stintSummary };
+    }
+
+    const first = lapAnalyses[0];
+    const last = lapAnalyses[lapAnalyses.length - 1];
+
+    // Build sector-by-sector trends — use keys present in all laps
+    const sectorKeySets = laps.map((l) => new Set(Object.keys(l.sectors)));
+    const sectorKeys = [...sectorKeySets[0]].filter((k) =>
+        sectorKeySets.every((s) => s.has(k))
+    );
+    for (const key of sectorKeys) {
+        const sectorNum = parseInt(key.replace("s", ""));
+        const f1 = first.findings.find((f) => f.sectorKey === key);
+        const f2 = last.findings.find((f) => f.sectorKey === key);
+        if (!f1 || !f2) continue;
+
+        let trend: string;
+        const deltaGrowth = f2.delta - f1.delta;
+
+        if (f1.issue === f2.issue) {
+            if (deltaGrowth > 0.3) {
+                trend = `${f1.issue} worsening (+${deltaGrowth.toFixed(3)}s)`;
+            } else if (deltaGrowth < -0.1) {
+                trend = `${f1.issue} improving (${deltaGrowth.toFixed(3)}s)`;
+            } else {
+                trend = `${f1.issue} stable`;
+            }
+        } else {
+            trend = `${f1.issue} → ${f2.issue}`;
+        }
+
+        trends.push({
+            sector: sectorNum,
+            sectorKey: key,
+            lap1Issue: f1.issue,
+            lap2Issue: f2.issue,
+            lap1Delta: f1.delta,
+            lap2Delta: f2.delta,
+            trend,
+        });
+    }
+
+    // Generate stint-level observations
+    const totalDeltaGrowth = last.totalDelta - first.totalDelta;
+    if (totalDeltaGrowth > 0.5) {
+        stintSummary.push(
+            `Lap pace dropping: +${totalDeltaGrowth.toFixed(3)}s total degradation across the stint`
+        );
+    }
+
+    const worseningTraction = trends.filter(
+        (t) => t.lap2Issue === "traction_loss" && t.lap2Delta > t.lap1Delta
+    );
+    if (worseningTraction.length > 0) {
+        const sectors = worseningTraction.map((t) => `S${t.sector}`).join(", ");
+        stintSummary.push(
+            `Traction loss worsening in ${sectors} — tyres are degrading`
+        );
+    }
+
+    const newEarlyLifts = trends.filter(
+        (t) => t.lap1Issue !== "early_lift" && t.lap2Issue === "early_lift"
+    );
+    if (newEarlyLifts.length > 0) {
+        const sectors = newEarlyLifts.map((t) => `S${t.sector}`).join(", ");
+        stintSummary.push(
+            `Driver compensating with early lift in ${sectors} as tyres degrade`
+        );
+    }
+
+    return { laps: lapAnalyses, trends, stintSummary };
+}
+
 // ============================================================
 // SECTION 4: COACH
 // ============================================================
@@ -565,6 +673,31 @@ function generateCoaching(
     };
 }
 
+/**
+ * Generate stint-level coaching from a multi-lap analysis.
+ * Per-lap coaching + stint summary with trend observations.
+ */
+function generateStintCoaching(
+    stintAnalysis: StintAnalysis,
+    config: Config
+): StintCoachingOutput {
+    const lapOutputs = stintAnalysis.laps.map((lap) =>
+        generateCoaching(lap, config)
+    );
+
+    let stintSummary: string;
+    if (stintAnalysis.stintSummary.length === 0) {
+        stintSummary = "No significant stint trends detected.";
+    } else if (config.coachVoice === "pitgpt") {
+        stintSummary = "Stint trend: " + stintAnalysis.stintSummary.join(". ") + ".";
+    } else {
+        stintSummary =
+            "Stint analysis:\n- " + stintAnalysis.stintSummary.join("\n- ");
+    }
+
+    return { lapOutputs, stintSummary };
+}
+
 // ============================================================
 // RUNNER
 // ============================================================
@@ -574,6 +707,7 @@ const config: Config = {
     units: "metric",
 };
 
+// --- Level 1: Single lap analysis + validation ---
 const analysis = analyzeLap(referenceLap, driverLap);
 const result = generateCoaching(analysis, config);
 
@@ -581,7 +715,6 @@ console.log("--- PitGPT Lap Analysis ---");
 console.log(JSON.stringify(result, null, 2));
 console.log("---------------------------");
 
-// --- Validation ---
 const checks = [
     { name: "problemSector", pass: result.problemSector === 2 },
     {
@@ -604,3 +737,21 @@ if (checks.every((c) => c.pass)) {
 } else {
     console.log("\n❌ Something's off. Look at the output and trace it back.");
 }
+
+// --- Level 2: Stint analysis ---
+const stintResult = analyzeStint(referenceLap, [driverLap, driverLap2]);
+const stintCoaching = generateStintCoaching(stintResult, config);
+
+console.log("\n--- PitGPT Stint Analysis ---");
+console.log("\nLap 1:");
+console.log(JSON.stringify(stintCoaching.lapOutputs[0], null, 2));
+console.log("\nLap 2 (stint lap 14):");
+console.log(JSON.stringify(stintCoaching.lapOutputs[1], null, 2));
+
+console.log("\nSector trends:");
+stintResult.trends.forEach((t) => {
+    console.log(`  S${t.sector}: ${t.trend}`);
+});
+
+console.log(`\n${stintCoaching.stintSummary}`);
+console.log("-----------------------------");
