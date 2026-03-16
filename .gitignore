@@ -1,0 +1,8 @@
+node_modules/
+
+# Personal interview prep — not for repo
+docs/
+
+CLAUDE.md
+.claude
+.cursor

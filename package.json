@@ -1,0 +1,14 @@
+{
+  "name": "racemake",
+  "private": true,
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
+  },
+  "dependencies": {
+    "hono": "^4.12.8",
+    "zod": "^4.3.6"
+  }
+}

@@ -420,7 +420,7 @@ const driverLap2: DriverLap = {
  *   "overcorrection"  — excessive steering input causing scrub (high avg slip
  *                       without TC activation)
  */
-function detectIssue(
+export function detectIssue(
     driverSector: DriverSector,
     refSector: ReferenceSector
 ): { issue: Issue; details: string } {
@@ -477,7 +477,7 @@ function detectIssue(
  * Analyze a driver lap against a reference lap.
  * Returns findings for each sector, sorted by time lost.
  */
-function analyzeLap(
+export function analyzeLap(
     reference: ReferenceLap,
     driver: DriverLap
 ): LapAnalysis {
@@ -514,7 +514,7 @@ function analyzeLap(
  * Analyze multiple laps across a stint and detect trends.
  * Compares how issues evolve sector-by-sector between laps.
  */
-function analyzeStint(
+export function analyzeStint(
     reference: ReferenceLap,
     laps: DriverLap[]
 ): StintAnalysis {
@@ -650,7 +650,7 @@ function generatePitGPTMessage(finding: SectorFinding): string {
  * Take a lap analysis and produce the final coaching output.
  * Focuses on the worst sector — that's where the time is.
  */
-function generateCoaching(
+export function generateCoaching(
     analysis: LapAnalysis,
     config: Config
 ): CoachingOutput {
