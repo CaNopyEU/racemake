@@ -482,7 +482,7 @@ function analyzeLap(
     }
 
     // Sort by delta — worst sector first
-    findings.sort((a, b) => a.delta - b.delta);
+    findings.sort((a, b) => b.delta - a.delta);
 
     const totalDelta = findings.reduce((sum, f) => sum + f.delta, 0);
 
@@ -570,7 +570,7 @@ function generateCoaching(
 // ============================================================
 
 const config: Config = {
-    coachVoice: "generic",
+    coachVoice: "pitgpt",
     units: "metric",
 };
 
